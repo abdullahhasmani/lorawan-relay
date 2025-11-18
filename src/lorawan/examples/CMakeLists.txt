@@ -8,6 +8,7 @@ set(base_examples
     parallel-reception-example
     frame-counter-update
     relay-example
+    relay-network-example
 )
 
 foreach(

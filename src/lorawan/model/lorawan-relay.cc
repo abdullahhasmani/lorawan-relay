@@ -1,5 +1,6 @@
 #include "lorawan-relay.h"
 #include "lora-frame-header.h"
+#include "lora-tag.h"
 #include "lorawan-mac-header.h"
 #include "mac-command.h"
 
@@ -373,6 +374,17 @@ LoRaWanRelay::HandleRead(Ptr<Socket> socket)
         NS_LOG_INFO("Relay received a packet of size " << packet->GetSize() << " bytes from "
                                                         << from);
 
+        // Extract and preserve LoraTag information (receive power and frequency)
+        // This information is crucial for ADR (Adaptive Data Rate) algorithms at the network server
+        LoraTag tag;
+        bool hasLoraTag = packet->PeekPacketTag(tag);
+        if (hasLoraTag)
+        {
+            NS_LOG_DEBUG("LoraTag found - RxPower=" << tag.GetReceivePower() << " dBm, "
+                                                     << "Frequency=" << tag.GetFrequency() << " Hz, "
+                                                     << "SF=" << unsigned(tag.GetSpreadingFactor()));
+        }
+
         // Check if it's a MAC command frame
         if (IsMacCommandFrame(packet))
         {
@@ -404,8 +416,18 @@ LoRaWanRelay::HandleRead(Ptr<Socket> socket)
         }
 
         // Schedule forwarding of the uplink packet after the configured delay
+        // The packet copy will preserve the LoraTag with receive power and frequency
         NS_LOG_INFO("Scheduling uplink packet for forwarding (delay=" << m_forwardDelay << ")");
         Ptr<Packet> pktCopy = packet->Copy();
+        
+        // Verify that the copy preserves the LoraTag
+        LoraTag tagCopy;
+        if (pktCopy->PeekPacketTag(tagCopy))
+        {
+            NS_LOG_DEBUG("Packet copy preserves LoraTag - RxPower=" << tagCopy.GetReceivePower()
+                                                                    << " dBm for ADR processing");
+        }
+        
         m_forwardEvent = Simulator::Schedule(m_forwardDelay, &LoRaWanRelay::ForwardPacket, this, pktCopy, from);
     }
 }
