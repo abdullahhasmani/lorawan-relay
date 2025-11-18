@@ -12,6 +12,8 @@
 #include "ns3/inet-socket-address.h"
 #include "ns3/ipv4-address.h"
 #include <cstring>
+#include <functional>
+#include <sstream>
 
 namespace ns3
 {
@@ -276,7 +278,12 @@ LoRaWanRelay::GetTypeId (void)
                    "Time offset from start of scan to end of WOR preamble.",
                    TimeValue (Seconds (0)),
                    MakeTimeAccessor (&LoRaWanRelay::m_TOffset),
-                   MakeTimeChecker ());
+                   MakeTimeChecker ())
+    .AddAttribute ("AdrEnabled",
+                   "Enable ADR monitoring on relay-to-enddevice link.",
+                   BooleanValue (true),
+                   MakeBooleanAccessor (&LoRaWanRelay::m_adrEnabled),
+                   MakeBooleanChecker ());
   return tid;
 }
 
@@ -286,9 +293,11 @@ LoRaWanRelay::LoRaWanRelay ()
     m_forwardDelay (MilliSeconds (100)),
     m_CADPeriodicity (Seconds (1)),
     m_CadToRx (8),
-    m_TOffset (Seconds (0))
+    m_TOffset (Seconds (0)),
+    m_adrEnabled (true)
 {
   NS_LOG_FUNCTION (this);
+  m_adrManager = CreateObject<RelayAdrManager> ();
 }
 
 LoRaWanRelay::~LoRaWanRelay ()
@@ -324,6 +333,55 @@ void
 LoRaWanRelay::SetTOffset (Time offset)
 {
   m_TOffset = offset;
+}
+
+void
+LoRaWanRelay::SetAdrEnabled (bool enable)
+{
+  NS_LOG_FUNCTION (this << enable);
+  m_adrEnabled = enable;
+  if (m_adrManager)
+  {
+    m_adrManager->SetAdrEnabled (enable);
+  }
+}
+
+Ptr<RelayAdrManager>
+LoRaWanRelay::GetAdrManager (void)
+{
+  NS_LOG_FUNCTION (this);
+  return m_adrManager;
+}
+
+void
+LoRaWanRelay::SetAdrAverageWindow (uint32_t window)
+{
+  NS_LOG_FUNCTION (this << window);
+  if (m_adrManager)
+  {
+    m_adrManager->SetAverageWindow (window);
+  }
+}
+
+void
+LoRaWanRelay::SetAdrSignalChangeThreshold (double threshold)
+{
+  NS_LOG_FUNCTION (this << threshold);
+  if (m_adrManager)
+  {
+    m_adrManager->SetSignalChangeThreshold (threshold);
+  }
+}
+
+uint8_t
+LoRaWanRelay::GenerateAdrCommand (uint32_t deviceAddress)
+{
+  NS_LOG_FUNCTION (this << deviceAddress);
+  if (!m_adrManager)
+  {
+    return 0;
+  }
+  return m_adrManager->GetRecommendedSF (deviceAddress);
 }
 
 void
@@ -383,6 +441,36 @@ LoRaWanRelay::HandleRead(Ptr<Socket> socket)
             NS_LOG_DEBUG("LoraTag found - RxPower=" << tag.GetReceivePower() << " dBm, "
                                                      << "Frequency=" << tag.GetFrequency() << " Hz, "
                                                      << "SF=" << unsigned(tag.GetSpreadingFactor()));
+
+            // NEW: Record RxPower for ADR on relay-to-enddevice link
+            if (m_adrEnabled && m_adrManager)
+            {
+                // Use a simple device identifier based on sender address
+                // In production, this would extract the actual DevAddr from the LoRaWAN frame
+                // For now, we use the hash of the InetSocketAddress string representation
+                std::stringstream ss;
+                ss << from;
+                std::hash<std::string> hasher;
+                uint32_t deviceAddr = static_cast<uint32_t>(hasher(ss.str()) & 0xFFFFFFFF);
+                
+                m_adrManager->RecordRxPower(deviceAddr, 
+                                           tag.GetReceivePower(), 
+                                           tag.GetFrequency(),
+                                           tag.GetSpreadingFactor());
+                
+                NS_LOG_DEBUG("ADR Manager recorded RxPower for device " << deviceAddr 
+                            << ": " << tag.GetReceivePower() << " dBm");
+                
+                // Check if signal changed significantly - might warrant ADR update
+                if (m_adrManager->SignalChanged(deviceAddr, tag.GetReceivePower()))
+                {
+                    uint8_t recommendedSF = m_adrManager->GetRecommendedSF(deviceAddr);
+                    std::string quality = m_adrManager->GetSignalQuality(deviceAddr);
+                    NS_LOG_INFO("ADR Update needed for device " << deviceAddr 
+                               << " - Quality: " << quality 
+                               << ", Recommended SF: " << unsigned(recommendedSF));
+                }
+            }
         }
 
         // Check if it's a MAC command frame

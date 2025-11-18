@@ -5,6 +5,7 @@
 #include "ns3/address.h"
 #include "ns3/socket.h"
 #include "ns3/core-module.h" // Use core-module instead of individual headers
+#include "relay-adr.h"
 
 namespace ns3
 {
@@ -69,6 +70,42 @@ public:
    */
   void SetTOffset (Time offset);
 
+  // ADR Management on Relay-to-EndDevice Link
+  /**
+   * Enable/disable ADR processing on the relay.
+   * When enabled, the relay monitors signal quality from end-devices
+   * and generates ADR commands to optimize transmission parameters.
+   * @param enable true to enable ADR processing
+   */
+  void SetAdrEnabled (bool enable);
+
+  /**
+   * Get the ADR manager for this relay.
+   * @return Pointer to the RelayAdrManager
+   */
+  Ptr<RelayAdrManager> GetAdrManager (void);
+
+  /**
+   * Set the ADR averaging window (number of samples for RxPower averaging).
+   * @param window Number of recent samples to average (default: 10)
+   */
+  void SetAdrAverageWindow (uint32_t window);
+
+  /**
+   * Set the ADR signal change threshold.
+   * When signal changes by more than this threshold (dB), ADR command is triggered.
+   * @param threshold Threshold in dB (default: 3.0)
+   */
+  void SetAdrSignalChangeThreshold (double threshold);
+
+  /**
+   * Generate an ADR command for a specific end-device.
+   * This command can be sent via downlink to optimize that device's transmission.
+   * @param deviceAddress The end-device address
+   * @return The recommended spreading factor, or 0 if no data available
+   */
+  uint8_t GenerateAdrCommand (uint32_t deviceAddress);
+
 private:
   virtual void StartApplication (void);
   virtual void StopApplication (void);
@@ -105,6 +142,10 @@ private:
   Time m_CADPeriodicity;         // Time between consecutive CAD scans.
   uint32_t m_CadToRx;            // Number of symbols delay for CAD-to-RX switching.
   Time m_TOffset;                // Time offset from start of scan to end of WOR preamble.
+
+  // ADR Management on Relay-to-EndDevice Link
+  Ptr<RelayAdrManager> m_adrManager;  // ADR manager for monitoring and optimizing end-device transmission
+  bool m_adrEnabled;                  // Flag to enable/disable ADR processing
 };
 
 } // namespace lorawan

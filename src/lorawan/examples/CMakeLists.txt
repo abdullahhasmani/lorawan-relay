@@ -9,6 +9,7 @@ set(base_examples
     frame-counter-update
     relay-example
     relay-network-example
+    relay-adr-demo
 )
 
 foreach(

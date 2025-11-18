@@ -48,6 +48,7 @@ set(source_files
     helper/lora-packet-tracker.cc
     helper/lorawan-relay-helper.cc
     model/lorawan-relay.cc
+    model/relay-adr.cc
 )
 
 set(header_files
@@ -101,6 +102,7 @@ set(header_files
     helper/lorawan-relay-helper.h
     test/utilities.h
     model/lorawan-relay.h
+    model/relay-adr.h
 
 )
 

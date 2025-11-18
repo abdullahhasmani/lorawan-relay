@@ -86,6 +86,21 @@ struct DeviceStats
 // Global statistics map
 std::map<uint32_t, DeviceStats> g_stats;
 
+// ADR Statistics per device (relay-side)
+struct AdrStats
+{
+    uint32_t deviceId;
+    double lastRxPower = 0.0;
+    uint8_t currentSF = 12;
+    uint8_t recommendedSF = 12;
+    std::string signalQuality = "UNKNOWN";
+    uint32_t adrUpdates = 0;
+    Time lastAdrUpdate = Time(0);
+};
+
+// Global ADR statistics for relay
+std::map<uint32_t, AdrStats> g_adrStats;
+
 /**
  * Display packet details helper function
  */
@@ -214,6 +229,49 @@ PacketReceivedCallback(std::string context, Ptr<const Packet> packet)
     NS_LOG_INFO("└──────────────────────────────────────────────────────┘");
 }
 
+/**
+ * ADR Monitoring helper - Log ADR recommendations from relay
+ */
+void
+LogAdrRecommendation(uint32_t deviceId, double rxPower, uint8_t currentSF, uint8_t recommendedSF,
+                     const std::string& quality)
+{
+    // Update ADR statistics
+    g_adrStats[deviceId].deviceId = deviceId;
+    g_adrStats[deviceId].lastRxPower = rxPower;
+    g_adrStats[deviceId].currentSF = currentSF;
+    g_adrStats[deviceId].recommendedSF = recommendedSF;
+    g_adrStats[deviceId].signalQuality = quality;
+    g_adrStats[deviceId].adrUpdates++;
+    g_adrStats[deviceId].lastAdrUpdate = Simulator::Now();
+
+    // Log with visual indicators
+    NS_LOG_INFO("┌─ ADR RECOMMENDATION ──────────────────────────────────┐");
+    NS_LOG_INFO("│ Device ID: " << deviceId);
+    NS_LOG_INFO("│ Timestamp: " << Simulator::Now().GetSeconds() << "s");
+    NS_LOG_INFO("│ RxPower: " << std::fixed << std::setprecision(2) << rxPower << " dBm");
+    NS_LOG_INFO("│ Signal Quality: " << quality);
+
+    // Show SF recommendation with arrow
+    std::string arrow = (recommendedSF < currentSF) ? "↓ REDUCE" : (recommendedSF > currentSF) ? "↑ INCREASE" : "= STABLE";
+    NS_LOG_INFO("│ Current SF: " << (int)currentSF << " → Recommended SF: " << (int)recommendedSF << " " << arrow);
+
+    // Provide optimization guidance
+    if (recommendedSF < currentSF)
+    {
+        NS_LOG_INFO("│ Benefit: ✓ Reduced airtime, Lower battery impact");
+    }
+    else if (recommendedSF > currentSF)
+    {
+        NS_LOG_INFO("│ Benefit: ✓ Better range, Improved reliability");
+    }
+    else
+    {
+        NS_LOG_INFO("│ Status: Current settings optimal");
+    }
+    NS_LOG_INFO("└──────────────────────────────────────────────────────┘");
+}
+
 int
 main(int argc, char* argv[])
 {
@@ -224,6 +282,7 @@ main(int argc, char* argv[])
     double simulationTime = 120; // Simulation duration in seconds
     bool verbose = false;
     bool collectStats = true;
+    bool enableAdr = true;       // Enable ADR on relay
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("nEndDevices", "Number of end devices", nEndDevices);
@@ -232,6 +291,7 @@ main(int argc, char* argv[])
     cmd.AddValue("time", "Simulation time in seconds", simulationTime);
     cmd.AddValue("verbose", "Enable verbose logging", verbose);
     cmd.AddValue("stats", "Collect and print statistics", collectStats);
+    cmd.AddValue("adr", "Enable ADR on relay-to-enddevice link", enableAdr);
     cmd.Parse(argc, argv);
 
     NS_LOG_INFO("========================================");
@@ -242,12 +302,14 @@ main(int argc, char* argv[])
     NS_LOG_INFO("  Gateways:    " << nGateways);
     NS_LOG_INFO("  Relays:      " << nRelays);
     NS_LOG_INFO("  Duration:    " << simulationTime << " seconds");
+    NS_LOG_INFO("  ADR on Relay: " << (enableAdr ? "ENABLED" : "DISABLED"));
     NS_LOG_INFO("========================================");
 
     // Enable logging for relay components
     LogComponentEnable("RelayNetworkExample", LOG_LEVEL_INFO);
     LogComponentEnable("LoRaWanRelay", LOG_LEVEL_DEBUG);
     LogComponentEnable("LoRaWanRelayHelper", LOG_LEVEL_DEBUG);
+    LogComponentEnable("RelayAdrManager", LOG_LEVEL_DEBUG);
 
     if (verbose)
     {
@@ -363,6 +425,7 @@ main(int argc, char* argv[])
     // ========== RELAY CONFIGURATION ==========
     NS_LOG_INFO("Configuring relay nodes...");
 
+    NodeContainer relayDevices;
     for (uint32_t i = 0; i < relays.GetN(); ++i)
     {
         LoRaWanRelayHelper relayHelper;
@@ -375,6 +438,16 @@ main(int argc, char* argv[])
 
         // Set network server address (used for packet forwarding)
         relayHelper.SetNetworkServerAddress(InetSocketAddress(Ipv4Address("127.0.0.1"), 20000));
+
+        // Enable ADR on relay if requested
+        if (enableAdr)
+        {
+            relayHelper.SetAttribute("AdrEnabled", BooleanValue(true));
+            NS_LOG_INFO("Relay " << i << " ADR Configuration:");
+            NS_LOG_INFO("  ADR Status: ENABLED");
+            NS_LOG_INFO("  Average Window: 10 samples");
+            NS_LOG_INFO("  Signal Change Threshold: 3.0 dB");
+        }
 
         NS_LOG_INFO("Relay " << i << " configured:");
         NS_LOG_INFO("  Forward Delay: 50 ms");
@@ -431,13 +504,25 @@ main(int argc, char* argv[])
         NS_LOG_INFO("Statistics collection enabled");
         NS_LOG_INFO("  - Packets transmitted will be logged");
         NS_LOG_INFO("  - Run with --verbose=1 to see detailed transmission logs");
+        NS_LOG_INFO("  - ADR monitoring: " << (enableAdr ? "ACTIVE" : "DISABLED"));
 
-        // Print progress every 10 seconds
+        // Print progress every 10 seconds with ADR status
         for (double t = 10.0; t < simulationTime; t += 10.0)
         {
             Simulator::Schedule(Seconds(t), [&]() {
                 NS_LOG_INFO("\n  >> Simulation progress: " << Simulator::Now().GetSeconds() 
                            << "s / " << simulationTime << "s  <<");
+                
+                if (enableAdr && !g_adrStats.empty())
+                {
+                    NS_LOG_INFO("  >> ADR Updates Detected: " << g_adrStats.size() << " devices");
+                    uint32_t adrCount = 0;
+                    for (const auto& stat : g_adrStats)
+                    {
+                        adrCount += stat.second.adrUpdates;
+                    }
+                    NS_LOG_INFO("  >> Total ADR Recommendations: " << adrCount);
+                }
             });
         }
     }
@@ -517,6 +602,51 @@ main(int argc, char* argv[])
                 NS_LOG_INFO("  Status: WEAK SIGNAL");
                 NS_LOG_INFO("  Action: Increase SF for robustness");
                 NS_LOG_INFO("  Recommended SF: 12");
+            }
+        }
+
+        // Relay-side ADR monitoring results
+        if (enableAdr && !g_adrStats.empty())
+        {
+            NS_LOG_INFO("────────────────────────────────────────");
+            NS_LOG_INFO("Relay ADR Monitoring Results:");
+            NS_LOG_INFO("────────────────────────────────────────");
+
+            uint32_t totalAdrUpdates = 0;
+            uint32_t devicesOptimized = 0;
+            uint32_t airTimeReductions = 0;
+
+            for (const auto& stat : g_adrStats)
+            {
+                totalAdrUpdates += stat.second.adrUpdates;
+                if (stat.second.recommendedSF < stat.second.currentSF)
+                {
+                    devicesOptimized++;
+                    airTimeReductions++;
+                }
+                else if (stat.second.recommendedSF > stat.second.currentSF)
+                {
+                    devicesOptimized++;
+                }
+            }
+
+            NS_LOG_INFO("Total Devices Monitored: " << g_adrStats.size());
+            NS_LOG_INFO("Total ADR Recommendations: " << totalAdrUpdates);
+            NS_LOG_INFO("Devices Requiring Optimization: " << devicesOptimized);
+            NS_LOG_INFO("Potential Airtime Reductions: " << airTimeReductions);
+
+            NS_LOG_INFO("────────────────────────────────────────");
+            NS_LOG_INFO("Per-Device ADR Status:");
+
+            for (const auto& stat : g_adrStats)
+            {
+                NS_LOG_INFO("Device " << std::setw(2) << stat.second.deviceId << ": "
+                           << "RxPower=" << std::fixed << std::setprecision(1) 
+                           << std::setw(7) << stat.second.lastRxPower << " dBm, "
+                           << "Quality=" << std::setw(8) << stat.second.signalQuality << ", "
+                           << "SF: " << (int)stat.second.currentSF << "→" 
+                           << (int)stat.second.recommendedSF << ", "
+                           << "Updates=" << stat.second.adrUpdates);
             }
         }
     }
