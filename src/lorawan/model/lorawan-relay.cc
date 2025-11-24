@@ -551,5 +551,74 @@ LoRaWanRelay::ForwardPacket(Ptr<Packet> packet, Address from)
     }
 }
 
+bool
+LoRaWanRelay::SendAdrCommandToDevice(uint32_t deviceAddress, Address destinationAddr)
+{
+    NS_LOG_FUNCTION(this << deviceAddress << destinationAddr);
+    
+    if (!m_adrManager || !m_adrEnabled)
+    {
+        NS_LOG_WARN("ADR not enabled on relay");
+        return false;
+    }
+    
+    if (!m_downlinkSocket)
+    {
+        NS_LOG_WARN("Downlink socket not available for sending ADR command");
+        return false;
+    }
+    
+    // Generate the ADR command using RelayAdrManager
+    std::vector<uint8_t> adrCommand = m_adrManager->GenerateOptimalLinkAdrReq(deviceAddress);
+    
+    if (adrCommand.empty())
+    {
+        NS_LOG_WARN("Failed to generate ADR command for device " << deviceAddress);
+        return false;
+    }
+    
+    // Create a packet from the ADR command bytes
+    Ptr<Packet> adrPacket = Create<Packet>(adrCommand.data(), adrCommand.size());
+    
+    // Add metadata: ADR command type and device ID for tracking
+    uint8_t adrCommandType = 0x03;  // LinkAdrReq
+    uint32_t devAddr = deviceAddress;
+    
+    NS_LOG_INFO("Sending ADR command to device " << deviceAddress 
+               << " at address " << destinationAddr 
+               << ", packet size=" << adrPacket->GetSize() << " bytes");
+    
+    // Send the ADR command via downlink socket
+    // In production, this would be properly encapsulated in LoRaWAN MAC frames
+    try
+    {
+        m_downlinkSocket->SendTo(adrPacket, 0, destinationAddr);
+        
+        NS_LOG_INFO("ADR command sent successfully to device " << deviceAddress);
+        
+        // Log the command details
+        uint8_t dataRate = adrCommand.size() > 1 ? (adrCommand[1] >> 4) & 0x0F : 0;
+        uint8_t txPower = adrCommand.size() > 1 ? adrCommand[1] & 0x0F : 0;
+        uint16_t channelMask = 0;
+        if (adrCommand.size() > 3)
+        {
+            channelMask = adrCommand[2] | (adrCommand[3] << 8);
+        }
+        
+        uint8_t recommendedSF = RelayAdrManager::DataRateToSpreadingFactor(dataRate);
+        NS_LOG_INFO("ADR Details - DataRate=" << unsigned(dataRate) 
+                   << " (SF" << unsigned(recommendedSF) << "), "
+                   << "TxPower=" << unsigned(txPower) 
+                   << ", ChannelMask=0x" << std::hex << channelMask << std::dec);
+        
+        return true;
+    }
+    catch (const std::exception& e)
+    {
+        NS_LOG_ERROR("Exception while sending ADR command: " << e.what());
+        return false;
+    }
+}
+
 } // namespace lorawan
 } // namespace ns3

@@ -10,6 +10,9 @@ set(base_examples
     relay-example
     relay-network-example
     relay-adr-demo
+    relay-adr-commands-demo
+    relay-adr-showcase
+    relay-adr-comparison
 )
 
 foreach(

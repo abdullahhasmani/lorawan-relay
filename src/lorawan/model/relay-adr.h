@@ -124,6 +124,75 @@ public:
      */
     void SetSignalChangeThreshold(double threshold);
 
+    /**
+     * Generate a LinkAdrReq MAC command for a device.
+     * 
+     * LoRaWAN MAC Command Format (0x03 LinkAdrReq):
+     * Byte 0:     0x03 (MAC Command ID)
+     * Byte 1:     DataRateAndTxPower
+     *             - Bits 7-4: DataRate (0-15)
+     *             - Bits 3-0: TxPower (0-15)
+     * Bytes 2-3:  ChannelMask (16-bit mask for EU868: 3 channels)
+     * Byte 4:     Redundancy
+     *             - Bits 7-4: Reserved (0)
+     *             - Bits 3-1: Redundancy (0-7)
+     *             - Bit 0:    ChMaskCntl (0-7)
+     *
+     * @param deviceAddress The target end-device address
+     * @param dataRate Target data rate (0-15, where 0=SF12, 1=SF11, ..., 5=SF7)
+     * @param txPower Target transmit power level (0-15)
+     * @param channelMask Channel mask (for EU868: 0x0007 enables all 3 channels)
+     * @param redundancy Redundancy setting for LinkAdrReq
+     * @return Vector of bytes representing the complete LinkAdrReq command
+     */
+    std::vector<uint8_t> GenerateLinkAdrReq(uint32_t deviceAddress,
+                                            uint8_t dataRate,
+                                            uint8_t txPower,
+                                            uint16_t channelMask,
+                                            uint8_t redundancy);
+
+    /**
+     * Generate a LinkAdrReq command based on current ADR recommendation.
+     * Simplifies LinkAdrReq generation by automatically calculating optimal parameters.
+     *
+     * @param deviceAddress The target end-device address
+     * @return Vector of bytes representing the LinkAdrReq command, or empty vector if no recommendation
+     */
+    std::vector<uint8_t> GenerateOptimalLinkAdrReq(uint32_t deviceAddress);
+
+    /**
+     * Convert spreading factor to data rate index.
+     * LoRaWAN mapping (EU868):
+     * - SF12 → DataRate 0
+     * - SF11 → DataRate 1
+     * - SF10 → DataRate 2
+     * - SF9  → DataRate 3
+     * - SF8  → DataRate 4
+     * - SF7  → DataRate 5
+     *
+     * @param spreadingFactor Spreading factor (7-12)
+     * @return Data rate index (0-5)
+     */
+    static uint8_t SpreadingFactorToDataRate(uint8_t spreadingFactor);
+
+    /**
+     * Convert data rate index to spreading factor.
+     * Inverse of SpreadingFactorToDataRate.
+     *
+     * @param dataRate Data rate index (0-5)
+     * @return Spreading factor (7-12)
+     */
+    static uint8_t DataRateToSpreadingFactor(uint8_t dataRate);
+
+    /**
+     * Convert transmit power recommendation to LoRaWAN power level.
+     * LoRaWAN EU868 uses 14 dBm as baseline, with 2 dB steps.
+     *
+     * @param txPowerDbm Desired transmit power in dBm
+     * @return LoRaWAN power level (0-15)
+     */
+    static uint8_t TxPowerToLoRaWanLevel(double txPowerDbm);
+
 private:
     /**
      * Internal structure to track per-device statistics

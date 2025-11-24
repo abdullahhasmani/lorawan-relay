@@ -106,6 +106,15 @@ public:
    */
   uint8_t GenerateAdrCommand (uint32_t deviceAddress);
 
+  /**
+   * Send an ADR command to an end-device via downlink.
+   * The relay forwards the ADR command with the ADR recommendation for the device.
+   * @param deviceAddress The end-device address
+   * @param destinationAddr The downlink address (broadcast or specific)
+   * @return true if command was queued successfully, false otherwise
+   */
+  bool SendAdrCommandToDevice (uint32_t deviceAddress, Address destinationAddr);
+
 private:
   virtual void StartApplication (void);
   virtual void StopApplication (void);

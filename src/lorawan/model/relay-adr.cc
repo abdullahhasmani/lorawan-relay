@@ -284,5 +284,156 @@ RelayAdrManager::CalculateRecommendedSF(double avgRxPower)
     }
 }
 
+std::vector<uint8_t>
+RelayAdrManager::GenerateLinkAdrReq(uint32_t deviceAddress,
+                                    uint8_t dataRate,
+                                    uint8_t txPower,
+                                    uint16_t channelMask,
+                                    uint8_t redundancy)
+{
+    NS_LOG_FUNCTION(this << deviceAddress << unsigned(dataRate) << unsigned(txPower) 
+                         << std::hex << channelMask << std::dec << unsigned(redundancy));
+
+    std::vector<uint8_t> command;
+
+    // LinkAdrReq MAC Command ID
+    command.push_back(0x03);
+
+    // DataRateAndTxPower byte
+    // Bits 7-4: DataRate (0-15)
+    // Bits 3-0: TxPower (0-15)
+    dataRate = std::min(dataRate, uint8_t(15));
+    txPower = std::min(txPower, uint8_t(15));
+    uint8_t drAndPower = (dataRate << 4) | (txPower & 0x0F);
+    command.push_back(drAndPower);
+
+    // Channel Mask (2 bytes, little-endian)
+    command.push_back(channelMask & 0xFF);
+    command.push_back((channelMask >> 8) & 0xFF);
+
+    // Redundancy byte
+    // Bits 7-4: Reserved (0)
+    // Bits 3-1: Redundancy (0-7)
+    // Bit 0:    ChMaskCntl (0-7)
+    redundancy = redundancy & 0x7F;  // Ensure MSB is 0 (reserved)
+    command.push_back(redundancy);
+
+    NS_LOG_INFO("Generated LinkAdrReq for device " << deviceAddress << ": "
+                                                    << "DataRate=" << unsigned(dataRate) 
+                                                    << ", TxPower=" << unsigned(txPower)
+                                                    << ", ChannelMask=0x" << std::hex << channelMask
+                                                    << std::dec << ", Redundancy=" << unsigned(redundancy));
+
+    return command;
+}
+
+std::vector<uint8_t>
+RelayAdrManager::GenerateOptimalLinkAdrReq(uint32_t deviceAddress)
+{
+    NS_LOG_FUNCTION(this << deviceAddress);
+
+    auto it = m_deviceStats.find(deviceAddress);
+    if (it == m_deviceStats.end())
+    {
+        NS_LOG_WARN("No ADR data for device " << deviceAddress);
+        return std::vector<uint8_t>();  // Empty vector
+    }
+
+    const DeviceAdrState& state = it->second;
+
+    // Get recommended spreading factor
+    uint8_t recommendedSF = CalculateRecommendedSF(state.averageRxPower);
+    uint8_t dataRate = SpreadingFactorToDataRate(recommendedSF);
+
+    // TX Power: EU868 default is 14 dBm, which maps to level 0
+    uint8_t txPower = 0;
+
+    // Channel Mask: EU868 has 3 channels (0, 1, 2), all enabled = 0x0007
+    uint16_t channelMask = 0x0007;
+
+    // Redundancy: Default = 0 (no redundancy)
+    uint8_t redundancy = 0x00;
+
+    NS_LOG_DEBUG("Optimal ADR recommendation for device " << deviceAddress 
+                << ": SF=" << unsigned(recommendedSF) 
+                << ", DataRate=" << unsigned(dataRate)
+                << ", AvgRxPower=" << std::fixed << std::setprecision(2) << state.averageRxPower << " dBm");
+
+    return GenerateLinkAdrReq(deviceAddress, dataRate, txPower, channelMask, redundancy);
+}
+
+uint8_t
+RelayAdrManager::SpreadingFactorToDataRate(uint8_t spreadingFactor)
+{
+    // LoRaWAN EU868 mapping
+    // SF12 → 0, SF11 → 1, SF10 → 2, SF9 → 3, SF8 → 4, SF7 → 5
+    switch (spreadingFactor)
+    {
+    case 12:
+        return 0;
+    case 11:
+        return 1;
+    case 10:
+        return 2;
+    case 9:
+        return 3;
+    case 8:
+        return 4;
+    case 7:
+        return 5;
+    default:
+        NS_LOG_WARN("Invalid spreading factor: " << unsigned(spreadingFactor) << ", returning SF12 (DR0)");
+        return 0;
+    }
+}
+
+uint8_t
+RelayAdrManager::DataRateToSpreadingFactor(uint8_t dataRate)
+{
+    // Inverse mapping of SpreadingFactorToDataRate
+    switch (dataRate)
+    {
+    case 0:
+        return 12;
+    case 1:
+        return 11;
+    case 2:
+        return 10;
+    case 3:
+        return 9;
+    case 4:
+        return 8;
+    case 5:
+        return 7;
+    default:
+        NS_LOG_WARN("Invalid data rate: " << unsigned(dataRate) << ", returning SF12");
+        return 12;
+    }
+}
+
+uint8_t
+RelayAdrManager::TxPowerToLoRaWanLevel(double txPowerDbm)
+{
+    // LoRaWAN EU868 TX Power levels (14 dBm baseline with 2 dB steps)
+    // Level 0: 14 dBm, Level 1: 12 dBm, Level 2: 10 dBm, ... Level 15: -16 dBm
+    // Formula: Power (dBm) = 14 - 2*Level
+
+    // Clamp to valid range
+    if (txPowerDbm >= 14)
+    {
+        return 0;
+    }
+    else if (txPowerDbm <= -16)
+    {
+        return 15;
+    }
+    else
+    {
+        // Calculate level: 14 - 2*Level = txPowerDbm => Level = (14 - txPowerDbm) / 2
+        uint8_t level = static_cast<uint8_t>((14.0 - txPowerDbm) / 2.0);
+        return std::min(level, uint8_t(15));
+    }
+}
+
 } // namespace lorawan
 } // namespace ns3
